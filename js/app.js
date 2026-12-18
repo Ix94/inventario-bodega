@@ -12,7 +12,7 @@ const UBIC_BASE = ['REC-01','TALLER ZAPOTAL','TRI-01','DSM-01','DSM-02','CMP-01'
 const ROL = { ADMIN:'admin', SUP:'supervisor', OP:'operador', CCNBM:'ccn_bm' };
 const ADMIN_ID = 'USR-ixel-flores';  // fallback mientras el campo rol esté en BD
 
-let D = { nucleos:[], partes:[], movs:[], usuarios:[], categorias:[], ciclicos:[], config:{} };
+let D = { nucleos:[], partes:[], movs:[], usuarios:[], categorias:[], ciclicos:[], config:{}, referencias:[] };
 let tab = 'nucleos', filtro = '', USUARIO = null, fotoPend = null;
 let confirmCallback = null;
 
@@ -97,6 +97,64 @@ function badgeCategoria(clave, mapa){
   if(!cat) return '';
   const claseColor = cat==='A'?'cat-a':cat==='B'?'cat-b':'cat-c';
   return `<span class="cat-badge ${claseColor}" title="Categoría ${cat}">${cat}</span>`;
+}
+
+/* ── REFERENCIAS CRUZADAS (grupos de equivalencia entre # códigos de partes) ──
+   Cada fila de D.referencias es { id: clave (ej. "P:U-20840"), grupo: 'G-...' }.
+   Dos claves "equivalentes" comparten el mismo grupo; no hay una "principal":
+   cualquiera de los códigos del grupo encuentra a los demás. Se consulta en
+   vivo (no se copia nada dentro de cada parte), así que corregir un grupo
+   actualiza automáticamente a todas las partes con esos códigos. */
+function grupoDeCodigo(clave){
+  const r = D.referencias.find(x=>x.id===clave);
+  return r ? r.grupo : null;
+}
+function codigosDelGrupo(grupoId){
+  return D.referencias.filter(r=>r.grupo===grupoId).map(r=>r.id);
+}
+function referenciasDeCodigo(clave){
+  const g = grupoDeCodigo(clave);
+  if(!g) return [];
+  return codigosDelGrupo(g).filter(c=>c!==clave);
+}
+/* Para mostrar: quita el prefijo interno "P:" y deja solo el código. */
+function mostrarCodigo(clave){ return String(clave||'').replace(/^P:/,''); }
+/* Vincula dos claves al mismo grupo. Si alguna ya pertenecía a un grupo
+   distinto, se fusionan ambos grupos en uno solo. Solo supervisor/admin. */
+async function vincularCodigos(claveA, claveB){
+  if(!esSup() || !claveA || !claveB || claveA===claveB) return;
+  const gA = grupoDeCodigo(claveA), gB = grupoDeCodigo(claveB);
+  const grupo = gA || gB || ('G-'+Date.now()+'-'+Math.floor(Math.random()*9999));
+  if(gA && gB && gA!==gB){
+    for(const rec of D.referencias.filter(r=>r.grupo===gB)){
+      rec.grupo = grupo;
+      await persistir('referencia', rec);
+    }
+  }
+  for(const clave of [claveA, claveB]){
+    let rec = D.referencias.find(r=>r.id===clave);
+    if(!rec){ rec = { id:clave, grupo, fecha:hoy(), actualizadoPor:USUARIO?USUARIO.nombre:'' }; D.referencias.push(rec); }
+    else if(rec.grupo!==grupo){ rec.grupo = grupo; }
+    await persistir('referencia', rec);
+  }
+  render();
+}
+/* Saca una clave de su grupo (no borra las partes, solo el vínculo). */
+async function desvincularCodigo(clave){
+  if(!esSup()) return;
+  const idx = D.referencias.findIndex(r=>r.id===clave);
+  if(idx<0) return;
+  D.referencias.splice(idx,1);
+  await eliminar(clave);
+  render();
+}
+function idSeguro(s){ return String(s||'').replace(/[^a-zA-Z0-9_]/g,'_'); }
+function vincularDesdeInput(claveActual, inputId){
+  const el = $('#'+inputId); if(!el) return;
+  const texto = mayus(el.value.trim());
+  if(!texto) return;
+  el.value = '';
+  vincularCodigos(claveActual, 'P:'+texto);
 }
 
 let consVista = 'todo'; // 'todo' | 'semanas'
@@ -415,7 +473,7 @@ async function cargar(mostrar=true){
       desde += BLOQUE;
     }
 
-    D = { nucleos:[], partes:[], movs:[], usuarios:[], categorias:[], ciclicos:[], config:{} };
+    D = { nucleos:[], partes:[], movs:[], usuarios:[], categorias:[], ciclicos:[], config:{}, referencias:[] };
     for(const fila of todas){
       if(fila.col==='nucleo')        D.nucleos.push(fila.data);
       else if(fila.col==='parte')    D.partes.push(fila.data);
@@ -424,6 +482,7 @@ async function cargar(mostrar=true){
       else if(fila.col==='categoria') D.categorias.push(fila.data);
       else if(fila.col==='ciclico')  D.ciclicos.push(fila.data);
       else if(fila.col==='config')  D.config[fila.data.id] = fila.data;
+      else if(fila.col==='referencia') D.referencias.push(fila.data);
     }
     /* Ordenar partes/núcleos de más nuevo a más viejo numéricamente */
     const numId = id => parseInt((id||'').replace(/[^0-9]/g,'').slice(-6)||'0', 10);
@@ -725,7 +784,11 @@ function coincideParte(p){
   if(F.car2 && !mayus(cars[1]?.v||'').includes(F.car2.toUpperCase())) return false;
   if(F.car3 && !mayus(cars[2]?.v||'').includes(F.car3.toUpperCase())) return false;
   if(F.edad && !edadCoincide(p.fecha)) return false;
-  if(filtro && !JSON.stringify(p).toUpperCase().includes(filtro)) return false;
+  if(filtro){
+    const coincideDirecto = JSON.stringify(p).toUpperCase().includes(filtro);
+    const coincidePorReferencia = referenciasDeCodigo(claveCategoria(p,false)).some(r=>mayus(r).includes(filtro));
+    if(!coincideDirecto && !coincidePorReferencia) return false;
+  }
   return true;
 }
 
@@ -848,6 +911,12 @@ function chips(cars){
   const c = (cars||[]).filter(x=>x&&x.v);
   return c.length ? `<div class="chips">${c.map(x=>`<span class="chip">${esc(x.n)}: <b>${esc(x.v)}</b></span>`).join('')}</div>` : '';
 }
+/* Chips de referencias cruzadas (solo informativo) para la tarjeta de una parte. */
+function chipsReferencias(p){
+  const refs = referenciasDeCodigo(claveCategoria(p,false));
+  if(!refs.length) return '';
+  return `<div class="ref-chips-card" title="Códigos equivalentes">${refs.map(r=>`<span class="ref-chip">🔗 ${esc(mostrarCodigo(r))}</span>`).join('')}</div>`;
+}
 const miniFoto = o => o.foto ? `<img class="foto-mini" src="${esc(o.foto)}" onclick="verFoto('${esc(o.foto)}')" alt="foto">` : '';
 
 function render(){
@@ -953,6 +1022,7 @@ function renderVista(){
           ${p.modelos&&p.modelos.length?`<div class="meta" style="font-size:11px">MODELOS: ${esc(p.modelos.join(', '))}</div>`:''}
         </div></div>
         ${chips(p.cars)}
+        ${chipsReferencias(p)}
         <div class="estado ${p.venta==='Vendido'?'scrap':'dispo'}">● ${esc(p.venta||'Disponible')}</div>
         ${soloAccionesLimitadas() ? '' : `<div class="acciones">
           <button onclick="formEditarParte('${p.id}')">✎ Editar</button>
@@ -1295,7 +1365,7 @@ function renderVista(){
             const conCodigo = (item.cars||[]).find(c=>c.n && mayus(c.n).trim().startsWith('#') && c.v);
             desc = conCodigo ? `${item.tipo||'PIEZA'} · ${conCodigo.v}` : `${item.tipo||'SIN TIPO'} (agrupado por tipo)`;
           }
-          mapa.set(clave, { clave, desc, cantidad:0 });
+          mapa.set(clave, { clave, desc, cantidad:0, esNucleo });
         }
         mapa.get(clave).cantidad++;
       });
@@ -1305,16 +1375,31 @@ function renderVista(){
     function filaCategoria(fila){
       const cat = mapaCat.get(fila.clave) || '';
       const claveJs = fila.clave.replace(/\\/g,'\\\\').replace(/'/g,"\\'");
-      return `<div class="cat-fila">
-        <div style="flex:1;min-width:0">
-          <div style="font-weight:600;font-size:14px">${esc(fila.desc)}</div>
-          <div class="meta" style="font-size:12px">${fila.cantidad} disponible${fila.cantidad!==1?'s':''}</div>
+      const refsBlock = (!fila.esNucleo) ? (()=>{
+        const refs = referenciasDeCodigo(fila.clave);
+        const chips = refs.map(r=>{
+          const rJs = r.replace(/\\/g,'\\\\').replace(/'/g,"\\'");
+          return `<span class="ref-chip">${esc(mostrarCodigo(r))}${esSup()?`<button onclick="desvincularCodigo('${rJs}')" title="Quitar vínculo">✕</button>`:''}</span>`;
+        }).join('');
+        const addBlock = esSup() ? `<span class="ref-add">
+            <input id="ref-in-${idSeguro(fila.clave)}" placeholder="# código equivalente…">
+            <button onclick="vincularDesdeInput('${claveJs}','ref-in-${idSeguro(fila.clave)}')">🔗 Vincular</button>
+          </span>` : '';
+        return (chips || addBlock) ? `<div class="ref-bloque">${chips}${addBlock}</div>` : '';
+      })() : '';
+      return `<div class="cat-fila" style="flex-direction:column;align-items:stretch;gap:8px">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:10px">
+          <div style="flex:1;min-width:0">
+            <div style="font-weight:600;font-size:14px">${esc(fila.desc)}</div>
+            <div class="meta" style="font-size:12px">${fila.cantidad} disponible${fila.cantidad!==1?'s':''}</div>
+          </div>
+          <div style="display:flex;gap:6px">
+            <button class="cat-btn cat-a${cat==='A'?' on':''}" onclick="guardarCategoria('${claveJs}','A')">A</button>
+            <button class="cat-btn cat-b${cat==='B'?' on':''}" onclick="guardarCategoria('${claveJs}','B')">B</button>
+            <button class="cat-btn cat-c${cat==='C'?' on':''}" onclick="guardarCategoria('${claveJs}','C')">C</button>
+          </div>
         </div>
-        <div style="display:flex;gap:6px">
-          <button class="cat-btn cat-a${cat==='A'?' on':''}" onclick="guardarCategoria('${claveJs}','A')">A</button>
-          <button class="cat-btn cat-b${cat==='B'?' on':''}" onclick="guardarCategoria('${claveJs}','B')">B</button>
-          <button class="cat-btn cat-c${cat==='C'?' on':''}" onclick="guardarCategoria('${claveJs}','C')">C</button>
-        </div>
+        ${refsBlock}
       </div>`;
     }
 
@@ -1323,7 +1408,7 @@ function renderVista(){
 
     v.innerHTML = `
       <div class="seccion-t">🚦 Categorización ABC</div>
-      <div class="aviso-morado">Agrupa las partes por su "# parte" (o por tipo cuando no tiene uno, como Coplín y Corona-Piñón) y los núcleos por marca/modelo. Asigna A (verde), B (amarillo) o C (rojo) — se puede cambiar cuando quieras y se ve como semáforo en cada tarjeta.</div>
+      <div class="aviso-morado">Agrupa las partes por su "# parte" (o por tipo cuando no tiene uno, como Coplín y Corona-Piñón) y los núcleos por marca/modelo. Asigna A (verde), B (amarillo) o C (rojo) — se puede cambiar cuando quieras y se ve como semáforo en cada tarjeta.${esSup()?' En cada código de parte puedes vincular otros números equivalentes (referencias cruzadas): al escribir cualquiera de ellos en "# Parte", se reconocen los demás automáticamente.':''}</div>
 
       <div class="seccion-t">Partes (${filasPartes.length} códigos/tipos · ${partesDisp.length} disponibles)</div>
       ${filasPartes.length ? filasPartes.map(filaCategoria).join('') : `<div class="vacio">Sin partes disponibles para categorizar.</div>`}
