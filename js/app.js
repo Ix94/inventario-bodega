@@ -868,6 +868,8 @@ function renderFiltros(){
       ${barraLimpiar()}`;
   } else if(tab==='remfg'||tab==='cons'||tab==='movs'){
     wrap.innerHTML = barraOrden() + barraLimpiar();
+  } else if(tab==='categorias'){
+    wrap.innerHTML = barraLimpiar();
   } else {
     wrap.innerHTML = '';
   }
@@ -1403,18 +1405,26 @@ function renderVista(){
       </div>`;
     }
 
-    const filasPartes = agrupar(partesDisp, false);
-    const filasNucleos = agrupar(nucleosDisp, true);
+    /* El buscador general de arriba también encuentra un código por su
+       descripción o por cualquiera de sus referencias cruzadas vinculadas. */
+    function filaCoincideFiltro(fila){
+      if(!filtro) return true;
+      if(mayus(fila.clave).includes(filtro) || mayus(fila.desc).includes(filtro)) return true;
+      if(!fila.esNucleo && referenciasDeCodigo(fila.clave).some(r=>mayus(r).includes(filtro))) return true;
+      return false;
+    }
+    const filasPartes = agrupar(partesDisp, false).filter(filaCoincideFiltro);
+    const filasNucleos = agrupar(nucleosDisp, true).filter(filaCoincideFiltro);
 
     v.innerHTML = `
       <div class="seccion-t">🚦 Categorización ABC</div>
       <div class="aviso-morado">Agrupa las partes por su "# parte" (o por tipo cuando no tiene uno, como Coplín y Corona-Piñón) y los núcleos por marca/modelo. Asigna A (verde), B (amarillo) o C (rojo) — se puede cambiar cuando quieras y se ve como semáforo en cada tarjeta.${esSup()?' En cada código de parte puedes vincular otros números equivalentes (referencias cruzadas): al escribir cualquiera de ellos en "# Parte", se reconocen los demás automáticamente.':''}</div>
 
       <div class="seccion-t">Partes (${filasPartes.length} códigos/tipos · ${partesDisp.length} disponibles)</div>
-      ${filasPartes.length ? filasPartes.map(filaCategoria).join('') : `<div class="vacio">Sin partes disponibles para categorizar.</div>`}
+      ${filasPartes.length ? filasPartes.map(filaCategoria).join('') : `<div class="vacio">${filtro?'Sin códigos que coincidan con la búsqueda.':'Sin partes disponibles para categorizar.'}</div>`}
 
       <div class="seccion-t">Núcleos (${filasNucleos.length} modelos · ${nucleosDisp.length} disponibles)</div>
-      ${filasNucleos.length ? filasNucleos.map(filaCategoria).join('') : `<div class="vacio">Sin núcleos disponibles para categorizar.</div>`}
+      ${filasNucleos.length ? filasNucleos.map(filaCategoria).join('') : `<div class="vacio">${filtro?'Sin modelos que coincidan con la búsqueda.':'Sin núcleos disponibles para categorizar.'}</div>`}
     `;
   }
 
