@@ -72,14 +72,30 @@ function pctRemfgColor(pct){
    - Núcleos: por marca + modelo.
    - Partes: por el valor de la característica cuyo NOMBRE empieza con
      "#" (el "# parte" / "# tapa de cilindro" / etc. que ya usa la app
-     como número de parte). Si no tiene ninguna así (p. ej. Coplín y
-     Corona-Piñón, que usan Ratio/N° Corona en vez de "# algo"), se
-     agrupan por tipo de pieza completo. */
+     como número de parte). Si ninguna característica tiene ese nombre,
+     pero la primera (Car1) tiene valor y su nombre quedó genérico —
+     "CARACTERÍSTICA 1" o vacío, el que deja el formulario cuando no se
+     personaliza — se asume igual que ahí vive el código: evita que un
+     dato mal etiquetado rompa el agrupamiento y las referencias
+     cruzadas. Si no hay ninguna de las dos (p. ej. Coplín y
+     Corona-Piñón, que usan Ratio/N° Corona en vez de "# algo" y nunca
+     quedan con nombre genérico), se agrupan por tipo de pieza completo. */
+function esNombreGenericoCar(nombre){
+  const n = mayus(String(nombre||'').trim());
+  return !n || /^CARACTER[IÍ]STICA\s*\d*$/.test(n);
+}
+function codigoDeItem(item){
+  const cars = item.cars||[];
+  const conCodigo = cars.find(c=>c.n && mayus(c.n).trim().startsWith('#') && c.v);
+  if(conCodigo) return conCodigo.v;
+  const car1 = cars[0];
+  if(car1 && car1.v && esNombreGenericoCar(car1.n)) return car1.v;
+  return null;
+}
 function claveCategoria(item, esNucleo){
   if(esNucleo) return 'N:' + mayus(`${item.marca||''} ${item.modelo||''}`.trim());
-  const conCodigo = (item.cars||[]).find(c=>c.n && mayus(c.n).trim().startsWith('#') && c.v);
-  const base = conCodigo ? conCodigo.v : (item.tipo||'SIN TIPO');
-  return 'P:' + mayus(String(base).trim());
+  const codigo = codigoDeItem(item);
+  return 'P:' + mayus(String(codigo || item.tipo || 'SIN TIPO').trim());
 }
 function mapaCategorias(){
   return new Map(D.categorias.map(c=>[c.id, c.categoria]));
@@ -1364,8 +1380,8 @@ function renderVista(){
           if(esNucleo){
             desc = `${item.marca||''} ${item.modelo||''}`.trim() || 'SIN MARCA/MODELO';
           } else {
-            const conCodigo = (item.cars||[]).find(c=>c.n && mayus(c.n).trim().startsWith('#') && c.v);
-            desc = conCodigo ? `${item.tipo||'PIEZA'} · ${conCodigo.v}` : `${item.tipo||'SIN TIPO'} (agrupado por tipo)`;
+            const codigo = codigoDeItem(item);
+            desc = codigo ? `${item.tipo||'PIEZA'} · ${codigo}` : `${item.tipo||'SIN TIPO'} (agrupado por tipo)`;
           }
           mapa.set(clave, { clave, desc, cantidad:0, esNucleo });
         }
