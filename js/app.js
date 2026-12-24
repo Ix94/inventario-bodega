@@ -184,8 +184,16 @@ let F = {
   modelo: '',    // texto libre por modelo de núcleo
   parteTipo: '', // texto libre por tipo de pieza
   car1: '', car2: '', car3: '',
-  edad: ''       // ''|'<3m'|'3-6m'|'6-12m'|'>1a'
+  edad: '',      // ''|'<3m'|'3-6m'|'6-12m'|'>1a'
+  estado: ''     // ''|'disponible'|'vendido' — Núcleos, Partes, Pivot y Consignación
 };
+
+/* ── DISPONIBLE / VENDIDO — compartido entre Núcleos, Partes, Pivot y
+   Consignación, para no repetir la lista de zonas "vendidas" de núcleo
+   en cada pantalla. */
+const NUCLEO_ZONAS_VENDIDO = ['Vendido - Re-manufactura','Vendido - Consignación'];
+function nucleoVendido(n){ return NUCLEO_ZONAS_VENDIDO.includes(n.zona); }
+function parteVendida(p){ return p.venta === 'Vendido'; }
 
 /* ── ORDEN — aplica a las listas de todas las pestañas ── */
 let orden = { campo:'correlativo', dir:'desc' }; // campo: 'fecha'|'alfabetico'|'correlativo'
@@ -790,6 +798,8 @@ function coincideNucleo(n){
   if(F.marca && !marcaCoincide(n.marca, F.marca)) return false;
   if(F.modelo && !mayus(n.modelo||'').includes(F.modelo.toUpperCase())) return false;
   if(F.edad && !edadCoincide(n.fecha)) return false;
+  if(F.estado==='disponible' && nucleoVendido(n)) return false;
+  if(F.estado==='vendido' && !nucleoVendido(n)) return false;
   if(filtro && !JSON.stringify(n).toUpperCase().includes(filtro)) return false;
   return true;
 }
@@ -800,6 +810,8 @@ function coincideParte(p){
   if(F.car2 && !mayus(cars[1]?.v||'').includes(F.car2.toUpperCase())) return false;
   if(F.car3 && !mayus(cars[2]?.v||'').includes(F.car3.toUpperCase())) return false;
   if(F.edad && !edadCoincide(p.fecha)) return false;
+  if(F.estado==='disponible' && parteVendida(p)) return false;
+  if(F.estado==='vendido' && !parteVendida(p)) return false;
   if(filtro){
     const coincideDirecto = JSON.stringify(p).toUpperCase().includes(filtro);
     const coincidePorReferencia = referenciasDeCodigo(claveCategoria(p,false)).some(r=>mayus(r).includes(filtro));
@@ -811,6 +823,14 @@ function coincideParte(p){
 /* =====================================================================
    FILTROS — render de la barra
    ===================================================================== */
+/* Fila compartida Disponible/Vendido — Núcleos, Partes, Pivot y Consignación. */
+function filaEstadoVenta(){
+  return `<div class="fila-filtro">
+    <span class="filtro-label">Estado:</span>
+    <button class="filtro-btn${F.estado==='disponible'?' on':''}" onclick="setF('estado','disponible')">Disponible</button>
+    <button class="filtro-btn${F.estado==='vendido'?' on':''}" onclick="setF('estado','vendido')">Vendido</button>
+  </div>`;
+}
 /* Fila compartida de filtro de antigüedad — se inserta en ambas pestañas */
 function filaEdad(){
   return `<div class="fila-filtro" style="border-top:1px solid #2C3138;margin-top:4px;padding-top:6px">
@@ -830,7 +850,7 @@ function filaEdad(){
    cualquiera de los F.*), en cualquier pestaña que filtre — incluidas
    Re-Mfg, Consig. y Movim., que solo usan el buscador de texto. */
 function barraLimpiar(){
-  const hayFiltro = filtro || F.tipo || F.posicion || F.marca || F.modelo || F.parteTipo || F.car1 || F.car2 || F.car3 || F.edad;
+  const hayFiltro = filtro || F.tipo || F.posicion || F.marca || F.modelo || F.parteTipo || F.car1 || F.car2 || F.car3 || F.edad || F.estado;
   if(!hayFiltro) return '';
   return `<div class="fila-filtro" style="justify-content:flex-end">
     <button class="filtro-btn" onclick="limpiarFiltros()" style="border-color:var(--naranja);color:var(--naranja)">✕ Limpiar filtros</button>
@@ -859,6 +879,7 @@ function renderFiltros(){
       <div class="fila-filtro" style="gap:4px">
         <input placeholder="Buscar por modelo…" value="${esc(F.modelo)}" oninput="setFTexto('modelo',this.value)" style="flex:1;padding:5px 8px;font-size:12px;border-radius:16px;border:1.5px solid #3C4148;background:#31363D;color:#fff;text-transform:uppercase">
       </div>
+      ${filaEstadoVenta()}
       ${filaEdad()}
       ${barraOrden()}
       ${barraLimpiar()}`;
@@ -879,6 +900,7 @@ function renderFiltros(){
         <input placeholder="${esc(lbl2)}…" value="${esc(F.car2)}" oninput="setFTexto('car2',this.value)" style="flex:1;padding:5px 8px;font-size:12px;border-radius:16px;border:1.5px solid #3C4148;background:#31363D;color:#fff;text-transform:uppercase">
         <input placeholder="${esc(lbl3)}…" value="${esc(F.car3)}" oninput="setFTexto('car3',this.value)" style="flex:1;padding:5px 8px;font-size:12px;border-radius:16px;border:1.5px solid #3C4148;background:#31363D;color:#fff;text-transform:uppercase">
       </div>
+      ${filaEstadoVenta()}
       ${filaEdad()}
       ${barraOrden()}
       ${barraLimpiar()}`;
@@ -911,7 +933,7 @@ function setFTexto(key, val){
    Diferenciales, no encontrarlo, y pasar a Partes con la misma
    búsqueda ya aplicada en vez de tener que volver a escribirla. */
 function limpiarFiltrosEstructurados(){
-  F = {tipo:'',posicion:'',marca:'',modelo:'',parteTipo:'',car1:'',car2:'',car3:'',edad:''};
+  F = {tipo:'',posicion:'',marca:'',modelo:'',parteTipo:'',car1:'',car2:'',car3:'',edad:'',estado:''};
   partesLimite = PARTES_POR_PAGINA;
 }
 /* Limpia todo, incluido el buscador de texto — la del botón "✕ Limpiar filtros". */
@@ -1014,9 +1036,9 @@ function renderVista(){
         </div>`}
       </div>`;
     }).join('') :
-    `<div class="vacio"><b>Sin núcleos${(filtro||F.tipo||F.posicion||F.marca||F.modelo||F.edad)?' que coincidan':''}</b>
+    `<div class="vacio"><b>Sin núcleos${(filtro||F.tipo||F.posicion||F.marca||F.modelo||F.edad||F.estado)?' que coincidan':''}</b>
       ${F.edad?`<div style="margin:6px 0;font-size:13px">Filtro activo: antigüedad <b>${EDAD_RANGOS.find(r=>r.key===F.edad)?.label||F.edad}</b></div>`:''}
-      ${(F.tipo||F.posicion||F.marca||F.modelo||F.edad)?`<button onclick="limpiarFiltros()" style="margin-top:10px;padding:8px 16px;background:var(--azul);color:#fff;border:none;border-radius:8px;cursor:pointer">Limpiar filtros</button>`:'Toca + para registrar la primera transmisión o diferencial.'}
+      ${(F.tipo||F.posicion||F.marca||F.modelo||F.edad||F.estado)?`<button onclick="limpiarFiltros()" style="margin-top:10px;padding:8px 16px;background:var(--azul);color:#fff;border:none;border-radius:8px;cursor:pointer">Limpiar filtros</button>`:'Toca + para registrar la primera transmisión o diferencial.'}
     </div>`);
   }
 
@@ -1054,9 +1076,9 @@ function renderVista(){
       <button onclick="cargarMasPartes()" style="width:100%;margin-top:6px;padding:13px;background:#fff;border:1.5px dashed var(--naranja);color:var(--naranja);border-radius:10px;font-weight:600;cursor:pointer">
         ↓ Cargar más (${lista.length} de ${listaCompleta.length})
       </button>`:'') :
-    `<div class="vacio"><b>Sin partes${(filtro||F.parteTipo||F.car1||F.car2||F.car3||F.edad)?' que coincidan':''}</b>
+    `<div class="vacio"><b>Sin partes${(filtro||F.parteTipo||F.car1||F.car2||F.car3||F.edad||F.estado)?' que coincidan':''}</b>
       ${F.edad?`<div style="margin:6px 0;font-size:13px">Filtro activo: antigüedad <b>${EDAD_RANGOS.find(r=>r.key===F.edad)?.label||F.edad}</b></div>`:''}
-      ${(F.parteTipo||F.car1||F.car2||F.car3||F.edad)?`<button onclick="limpiarFiltros()" style="margin-top:10px;padding:8px 16px;background:var(--naranja);color:#fff;border:none;border-radius:8px;cursor:pointer">Limpiar filtros</button>`:'Desarma un núcleo o toca + para registrar una parte suelta.'}
+      ${(F.parteTipo||F.car1||F.car2||F.car3||F.edad||F.estado)?`<button onclick="limpiarFiltros()" style="margin-top:10px;padding:8px 16px;background:var(--naranja);color:#fff;border:none;border-radius:8px;cursor:pointer">Limpiar filtros</button>`:'Desarma un núcleo o toca + para registrar una parte suelta.'}
     </div>`);
   }
 
@@ -1066,7 +1088,12 @@ function renderVista(){
     const base = categoria==='diferencial' ? D.nucleos.filter(n=>n.tipo==='Diferencial')
                : categoria==='transmision' ? D.nucleos.filter(n=>n.tipo==='Transmisión')
                : D.partes;
-    const items = base.filter(it=>coincideTexto(it));
+    const items = base.filter(it=>coincideTexto(it)).filter(it=>{
+      const vendido = esNucleo ? nucleoVendido(it) : parteVendida(it);
+      if(F.estado==='disponible') return !vendido;
+      if(F.estado==='vendido') return vendido;
+      return true;
+    });
     const campos = PIVOT_CAMPOS[categoria];
     const { nivel1, nivel2 } = pivotNivelesActuales(categoria);
     const grupos = calcularPivot(items, nivel1, nivel2, esNucleo);
@@ -1078,6 +1105,7 @@ function renderVista(){
         ${[['diferencial','Diferencial'],['transmision','Transmisión'],['partes','# Partes']].map(([k,l])=>`
           <button class="filtro-btn${categoria===k?' on':''}" onclick="pivotCategoria='${k}';pivotColapsados=new Set();renderVista()">${l}</button>`).join('')}
       </div>
+      ${filaEstadoVenta()}
       ${esAdmin() ? `
       <div class="fila2" style="margin-top:10px">
         <div><label>Agrupar por (nivel 1)</label>
@@ -1149,8 +1177,14 @@ function renderVista(){
 
   else if(tab==='cons'){
     /* ── Recolectar todo lo que está en consignación ── */
-    const nucleosCons = D.nucleos.filter(n=>enConsignacion(n) && coincideTexto(n));
-    const partesCons  = D.partes.filter(p=>enConsignacion(p) && coincideTexto(p));
+    const coincideEstadoCons = (it, esNucleo) => {
+      const vendido = esNucleo ? nucleoVendido(it) : parteVendida(it);
+      if(F.estado==='disponible') return !vendido;
+      if(F.estado==='vendido') return vendido;
+      return true;
+    };
+    const nucleosCons = D.nucleos.filter(n=>enConsignacion(n) && coincideTexto(n) && coincideEstadoCons(n,true));
+    const partesCons  = D.partes.filter(p=>enConsignacion(p) && coincideTexto(p) && coincideEstadoCons(p,false));
     const total = nucleosCons.length + partesCons.length;
 
     /* Combinar y ordenar una sola vez — la vista "Todo" y los grupos por
@@ -1225,6 +1259,7 @@ function renderVista(){
         <span style="color:#0A5C2C;font-weight:600;font-size:13px">💰 Valor pendiente de venta en consignación</span>
         <span style="font-family:'IBM Plex Mono',monospace;font-size:18px;font-weight:700;color:#0A5C2C">L ${formatoMoneda(valorCons)}</span>
       </div>
+      ${filaEstadoVenta()}
       <!-- Sub-tabs: Todo | Por semana -->
       <div class="cons-tabs">
         <button class="cons-tab${consVista==='todo'?' on':''}" onclick="consVista='todo';render()">Todo en consig.</button>
@@ -1270,8 +1305,7 @@ function renderVista(){
     /* "Disponible" = no vendido. Se reutiliza para el KPI y para que la
        antigüedad no cuente lo que ya se vendió (un núcleo/parte vendido
        hace tiempo no es inventario "viejo" pendiente de rotar). */
-    const nucleosVendidosZonas = ['Vendido - Re-manufactura','Vendido - Consignación'];
-    const nucleosDisponiblesArr = D.nucleos.filter(n=>!nucleosVendidosZonas.includes(n.zona));
+    const nucleosDisponiblesArr = D.nucleos.filter(n=>!nucleoVendido(n));
     const nucleosVendidosCount = nd - nucleosDisponiblesArr.length;
     const partesDisponiblesArr = D.partes.filter(p=>p.venta!=='Vendido');
     const dispo = partesDisponiblesArr.length;
@@ -1367,8 +1401,7 @@ function renderVista(){
       v.innerHTML = `<div class="vacio"><b>Sin acceso</b>Esta sección es solo para supervisores y administradores.</div>`;
       return;
     }
-    const nucleosVendidosZonas = ['Vendido - Re-manufactura','Vendido - Consignación'];
-    const nucleosDisp = D.nucleos.filter(n=>!nucleosVendidosZonas.includes(n.zona));
+    const nucleosDisp = D.nucleos.filter(n=>!nucleoVendido(n));
     const partesDisp = D.partes.filter(p=>p.venta!=='Vendido');
 
     function agrupar(lista, esNucleo){
