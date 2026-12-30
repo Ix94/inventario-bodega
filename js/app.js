@@ -1929,12 +1929,26 @@ const PIVOT_DEFAULT = {
   transmision: ['modelo','car1'],
   partes:      ['car1','tipo']
 };
+/* Si el código de la Característica 1 tiene referencias cruzadas
+   vinculadas (ver Categorización ABC), se agrupan en un solo bucket del
+   Pivot en vez de contar cada número por separado — mismo criterio de
+   equivalencia que ya usan la búsqueda y la tarjeta de cada parte. */
+function codigoCanonicoPivot(codigoCrudo){
+  const clave = 'P:' + mayus(String(codigoCrudo).trim());
+  const grupo = grupoDeCodigo(clave);
+  if(!grupo) return String(codigoCrudo).trim();
+  return codigosDelGrupo(grupo).map(mostrarCodigo).sort().join(' / ');
+}
 function campoValorPivot(item, campo, esNucleo){
   if(campo==='tipo')   return item.tipo   || 'SIN TIPO';
   if(campo==='modelo') return item.modelo || 'SIN MODELO';
   if(campo==='marca')  return item.marca  || 'SIN MARCA';
   if(campo==='ubic')   return item.ubic   || 'SIN UBICACIÓN';
   if(campo==='estado') return esNucleo ? (item.estado||'SIN ESTADO') : (item.cond||'SIN CONDICIÓN');
+  if(campo==='car1' && !esNucleo){
+    const codigo = codigoDeItem(item);
+    return codigo ? codigoCanonicoPivot(codigo) : '(SIN DATO)';
+  }
   if(campo.startsWith('car')){
     const idx = parseInt(campo.slice(3),10)-1;
     const c = (item.cars||[])[idx];
